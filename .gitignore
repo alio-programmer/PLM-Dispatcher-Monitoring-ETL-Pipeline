@@ -1,0 +1,43 @@
+# Secrets and local settings
+.env
+.idea/
+.vscode/
+
+# AI / design-workflow tooling
+.impeccable/
+PRODUCT.md
+DESIGN.md
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.codex/
+.gemini/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Airflow runtime files
+airflow/logs/*
+!airflow/logs/.gitkeep
+
+# Generated data (small test fixtures live in tests/fixtures)
+data/raw/*
+!data/raw/.gitkeep
+data/work/
+data/generated/
+data/demo/
+data/processed/*.sqlite*
+
+# OS / tooling
+.DS_Store
+Thumbs.db

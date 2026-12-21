@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Dispatcher Health{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-title-block">
+    <h1 id="page-title" tabindex="-1">Dispatcher Health</h1>
+    <p class="page-subtitle">
+      Latest node-level health classification, terminal failure ranking, queue depth vs. latency distribution, and error codes.
+    </p>
+  </div>
+
+  <div class="toolbar-controls">
+    <form class="slicer-form" method="get" action="{{ url_for('health_page') }}">
+      <input type="hidden" name="source" value="{{ data.active_source }}">
+      <div class="field">
+        <label for="hl-start">From date</label>
+        <input id="hl-start" class="control" type="date" name="start_date" value="{{ data.filters.start_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <div class="field">
+        <label for="hl-end">To date</label>
+        <input id="hl-end" class="control" type="date" name="end_date" value="{{ data.filters.end_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <div class="field">
+        <label for="hl-region">Region</label>
+        <select id="hl-region" class="control" name="region">
+          <option value="all"{% if data.filters.region == 'all' %} selected{% endif %}>All regions ({{ data.meta.available_regions | length }})</option>
+          {% for reg in data.meta.available_regions %}
+            <option value="{{ reg }}"{% if data.filters.region == reg %} selected{% endif %}>{{ reg }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">Apply</button>
+    </form>
+
+    <a class="btn" href="{{ url_for('export_csv', page='health', source=data.active_source, start_date=data.filters.start_date, end_date=data.filters.end_date, region=data.filters.region) }}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      <span>CSV</span>
+    </a>
+  </div>
+</header>
+
+<section class="station-strip" aria-label="Jump to dispatcher station">
+  <div class="strip-head">
+    <span class="strip-title">Station Index</span>
+    <span class="strip-counts">Click to locate row</span>
+  </div>
+  <div class="stations-grid">
+    {% for s in data.station_strip %}
+      {% set st_class = s.health_status | lower %}
+      <a
+        href="#row-{{ s.dispatcher_id }}"
+        data-highlight-row="row-{{ s.dispatcher_id }}"
+        class="station-tile {{ st_class }}{% if data.filters.region == s.region %} is-active{% endif %}"
+      >
+        <span class="station-top">
+          <span class="station-code">{{ s.station_code }}</span>
+          <span style="color: var({% if s.health_status == 'CRITICAL' %}--crit-fg{% elif s.health_status == 'WARNING' %}--warn-fg{% else %}--ok-fg{% endif %}); display:inline-flex;">
+            {{ status_icon(s.health_status) }}
+          </span>
+        </span>
+        <span class="station-meter">
+          {% if s.health_status == 'WARNING' and s.initial_backlog_pct >= 15 %}
+            <span style="width: {{ [100, s.initial_backlog_pct * 2.5] | min }}%"></span>
+          {% else %}
+            <span style="width: {{ [100, [6, s.failure_rate_pct * 2.5] | max] | min }}%"></span>
+          {% endif %}
+        </span>
+        <span class="station-readout">{{ s.failure_rate_pct | pct(1) }} · Q{{ s.max_queue_depth }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="kpi-strip cols-4" aria-label="Dispatcher health measures">
+  <div class="kpi-cell">
+    <span class="kpi-label">Critical Dispatchers</span>
+    <span class="kpi-value{% if data.kpis.critical_count > 0 %} crit{% else %} ok{% endif %}">{{ data.kpis.critical_count }}</span>
+    <span class="kpi-note">Fail ≥ 10% or max queue ≥ 100</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Warning Dispatchers</span>
+    <span class="kpi-value{% if data.kpis.warning_count > 0 %} warn{% else %} ok{% endif %}">{{ data.kpis.warning_count }}</span>
+    <span class="kpi-note">Fail ≥ 5%, init ≥ 15%, or Q ≥ 50</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Average / Max Queue Depth</span>
+    <span class="kpi-value">{{ data.kpis.avg_queue_depth | dec(1) }} <span style="font-size:1rem;font-weight:500;color:var(--text-muted)">/ {{ data.kpis.max_queue_depth }}</span></span>
+    <span class="kpi-note">{% if data.meta.has_queue_data %}Observed job queue depth{% else %}Not supplied in 7-field export{% endif %}</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Avg / Peak P95 Duration</span>
+    <span class="kpi-value">
+      {% if data.kpis.avg_duration_seconds is not none %}
+        {{ data.kpis.avg_duration_seconds | dec(1) }}s <span style="font-size:1rem;font-weight:500;color:var(--text-muted)">/ {{ data.kpis.peak_p95_duration_seconds | dec(0) }}s</span>
+      {% else %}
+        N/A
+      {% endif %}
+    </span>
+    <span class="kpi-note">{% if data.meta.has_duration_data %}Conversion duration (seconds){% else %}Requires 17-field export{% endif %}</span>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="health-table-heading">
+  <div class="panel-head">
+    <h2 id="health-table-heading">Latest Dispatcher Health ({{ data.filters.end_date }})</h2>
+    <span class="panel-caption">Matches <code class="mono">latest_dispatcher_health</code> view in <code class="mono">01_schema.sql</code></span>
+  </div>
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="health-table-heading">
+    <table id="health-table" class="data-table sortable stack-mobile">
+      <caption class="visually-hidden">Latest health status, thresholds, queue depth, and duration per dispatcher</caption>
+      <thead>
+        <tr>
+          <th scope="col" data-type="text"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Dispatcher {{ sort_chevron() }}</button></th>
+          <th scope="col" data-type="text"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Region {{ sort_chevron() }}</button></th>
+          <th scope="col" data-type="text"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Health {{ sort_chevron() }}</button></th>
+          <th scope="col" data-type="text">Reason</th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Total {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Terminal {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number" aria-sort="descending"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Failure % {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Initial % {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Max Q {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">Avg (s) {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="health-table" command="--sort" aria-description="Sortable">P95 (s) {{ sort_chevron() }}</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in data.latest_health %}
+          <tr id="row-{{ r.dispatcher_id }}">
+            <th scope="row" class="mono">{{ r.dispatcher_id }}</th>
+            <td class="nowrap" data-label="Region">{{ r.region }}</td>
+            <td data-label="Health">
+              <span class="badge badge-{{ r.health_status | lower }}">
+                {{ status_icon(r.health_status) }}
+                <span>{{ r.health_status }}</span>
+              </span>
+            </td>
+            <td data-label="Reason" class="{% if r.health_status == 'HEALTHY' %}cell-muted{% endif %}">{{ r.status_detail }}</td>
+            <td class="num" data-label="Total" data-value="{{ r.total_jobs }}">{{ r.total_jobs | num }}</td>
+            <td class="num{% if r.failure_rate_pct >= 10 %} cell-crit{% endif %}" data-label="Terminal" data-value="{{ r.terminal_jobs }}">{{ r.terminal_jobs | num }}</td>
+            <td class="num{% if r.failure_rate_pct >= 10 %} cell-crit{% elif r.failure_rate_pct >= 5 %} cell-warn{% endif %}" data-label="Failure %" data-value="{{ r.failure_rate_pct }}">{{ r.failure_rate_pct | pct }}</td>
+            <td class="num{% if r.initial_backlog_pct >= 15 %} cell-warn{% endif %}" data-label="Initial %" data-value="{{ r.initial_backlog_pct }}">{{ r.initial_backlog_pct | pct }}</td>
+            <td class="num{% if r.max_queue_depth >= 100 %} cell-crit{% elif r.max_queue_depth >= 50 %} cell-warn{% endif %}" data-label="Max Q" data-value="{{ r.max_queue_depth }}">{{ r.max_queue_depth }}</td>
+            <td class="num{% if r.avg_duration_seconds is none %} cell-muted{% endif %}" data-label="Avg (s)" data-value="{{ r.avg_duration_seconds if r.avg_duration_seconds is not none else '' }}">{{ r.avg_duration_seconds | dec(1) }}</td>
+            <td class="num{% if r.p95_duration_seconds is none %} cell-muted{% endif %}" data-label="P95 (s)" data-value="{{ r.p95_duration_seconds if r.p95_duration_seconds is not none else '' }}">{{ r.p95_duration_seconds | dec(1) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="panel" aria-labelledby="term-bar-heading">
+    <div class="panel-head">
+      <h2 id="term-bar-heading">Terminal Jobs by Dispatcher (Period Total)</h2>
+      <span class="panel-caption">Sorted descending · hatched bars indicate threshold breach</span>
+    </div>
+    <div id="chart-terminal-bar" class="chart-host tall"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="scatter-heading">
+    <div class="panel-head">
+      <h2 id="scatter-heading">Queue Depth vs. Average Duration</h2>
+      <span class="panel-caption">Marker size = total jobs · shape encodes health state</span>
+    </div>
+    <div id="chart-scatter" class="chart-host tall"></div>
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="err-heading">
+  <div class="panel-head">
+    <h2 id="err-heading">Terminal Error Code Breakdown</h2>
+    <span class="panel-caption">Unspecified errors represent TERMINAL events without an error code in source data</span>
+  </div>
+  <div id="chart-errors" class="chart-host compact"></div>
+</section>
+{% endblock %}

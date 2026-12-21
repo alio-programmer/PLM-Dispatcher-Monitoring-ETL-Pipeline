@@ -1,0 +1,12 @@
+.git
+.gitignore
+.idea
+.venv
+.pytest_cache
+**/__pycache__
+*.egg-info
+airflow/logs
+data/work
+data/generated
+data/demo
+.env

@@ -1,0 +1,57 @@
+Total Jobs =
+SUM ( 'daily_dispatcher_metrics'[total_jobs] )
+
+Completed Jobs =
+SUM ( 'daily_dispatcher_metrics'[completed_jobs] )
+
+Terminal Jobs =
+SUM ( 'daily_dispatcher_metrics'[terminal_jobs] )
+
+Initial Jobs =
+SUM ( 'daily_dispatcher_metrics'[initial_jobs] )
+
+Translating Jobs =
+SUM ( 'daily_dispatcher_metrics'[translating_jobs] )
+
+Failure Rate % =
+DIVIDE ( [Terminal Jobs], [Total Jobs], 0 ) * 100
+
+Initial Backlog % =
+DIVIDE ( [Initial Jobs], [Total Jobs], 0 ) * 100
+
+Throughput / Hour =
+DIVIDE (
+    [Completed Jobs],
+    DISTINCTCOUNT ( 'daily_dispatcher_metrics'[metric_date] ) * 24,
+    0
+)
+
+Average Queue Depth =
+AVERAGE ( 'daily_dispatcher_metrics'[avg_queue_depth] )
+
+Maximum Queue Depth =
+MAX ( 'daily_dispatcher_metrics'[max_queue_depth] )
+
+Average Duration (sec) =
+AVERAGE ( 'daily_dispatcher_metrics'[avg_duration_seconds] )
+
+Peak Dispatcher P95 Duration (sec) =
+MAX ( 'daily_dispatcher_metrics'[p95_duration_seconds] )
+
+Critical Dispatcher Count =
+CALCULATE (
+    COUNTROWS ( 'latest_dispatcher_health' ),
+    'latest_dispatcher_health'[health_status] = "CRITICAL"
+)
+
+Records Read =
+SUM ( 'daily_data_quality'[records_read] )
+
+Valid Records =
+SUM ( 'daily_data_quality'[valid_records] )
+
+Rejected Records =
+SUM ( 'daily_data_quality'[rejected_records] )
+
+Data Rejection Rate % =
+DIVIDE ( [Rejected Records], [Records Read], 0 ) * 100

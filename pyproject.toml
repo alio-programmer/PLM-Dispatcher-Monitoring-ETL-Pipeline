@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plm-dispatcher-monitoring"
+version = "1.0.0"
+description = "Airflow and PostgreSQL monitoring pipeline for PLM 3D conversion dispatchers"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "Gaurav" }]
+dependencies = [
+    "pandas>=2.1.4,<3.0",
+    "psycopg[binary]>=3.2,<4.0",
+]
+
+[project.optional-dependencies]
+dashboard = [
+    "flask>=3.0,<4.0",
+]
+dev = [
+    "pytest>=8.0,<10.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+database = ["refresh_metrics.sql", "init/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

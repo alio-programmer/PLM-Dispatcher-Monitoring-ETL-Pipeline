@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}Operations Overview{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-title-block">
+    <h1 id="page-title" tabindex="-1">Operations Overview</h1>
+    <p class="page-subtitle">
+      Daily 3D CAD conversion volume, state composition, and regional failure rates across {{ data.kpis.dispatcher_count }} dispatcher nodes ({{ data.filters.start_date | shortdate }} – {{ data.filters.end_date | shortdate }}).
+    </p>
+  </div>
+
+  <div class="toolbar-controls">
+    <form class="slicer-form" method="get" action="{{ url_for('overview_page') }}">
+      <input type="hidden" name="source" value="{{ data.active_source }}">
+      <div class="field">
+        <label for="ov-start">From date</label>
+        <input id="ov-start" class="control" type="date" name="start_date" value="{{ data.filters.start_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <div class="field">
+        <label for="ov-end">To date</label>
+        <input id="ov-end" class="control" type="date" name="end_date" value="{{ data.filters.end_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <div class="field">
+        <label for="ov-region">Region</label>
+        <select id="ov-region" class="control" name="region">
+          <option value="all"{% if data.filters.region == 'all' %} selected{% endif %}>All regions ({{ data.meta.available_regions | length }})</option>
+          {% for reg in data.meta.available_regions %}
+            <option value="{{ reg }}"{% if data.filters.region == reg %} selected{% endif %}>{{ reg }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary">Apply</button>
+    </form>
+
+    <a class="btn" href="{{ url_for('export_csv', page='overview', source=data.active_source, start_date=data.filters.start_date, end_date=data.filters.end_date, region=data.filters.region) }}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      <span>CSV</span>
+    </a>
+
+    <span class="stamp{% if not data.kpis.reconciled %} crit{% endif %}" title="total_jobs == completed + terminal + initial + translating">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        {% if data.kpis.reconciled %}<path d="M3 8.5 6.5 12 13 4.5"/>{% else %}<path d="M4 4l8 8M12 4l-8 8"/>{% endif %}
+      </svg>
+      <span>{% if data.kpis.reconciled %}Reconciled{% else %}Diff: {{ data.kpis.reconciliation_diff }}{% endif %}</span>
+    </span>
+  </div>
+</header>
+
+<section class="station-strip" aria-label="Dispatcher station health strip">
+  <div class="strip-head">
+    <span class="strip-title">{{ data.station_strip | length }} Stations</span>
+    <span class="strip-counts">{{ data.health_counts.CRITICAL }} crit · {{ data.health_counts.WARNING }} warn · {{ data.health_counts.HEALTHY }} ok</span>
+  </div>
+  <div class="stations-grid">
+    {% for s in data.station_strip %}
+      {% set st_class = s.health_status | lower %}
+      {% set is_selected = (data.filters.region == s.region) %}
+      <a
+        href="{{ url_for('overview_page', source=data.active_source, start_date=data.filters.start_date, end_date=data.filters.end_date, region='all' if is_selected else s.region) }}"
+        class="station-tile {{ st_class }}{% if is_selected %} is-active{% endif %}"
+        aria-label="{{ s.dispatcher_id }} in {{ s.region }}: {{ s.health_status }}, {{ s.failure_rate_pct }}% failure, {{ s.initial_backlog_pct }}% initial backlog"
+      >
+        <span class="station-top">
+          <span class="station-code">{{ s.station_code }}</span>
+          <span style="color: var({% if s.health_status == 'CRITICAL' %}--crit-fg{% elif s.health_status == 'WARNING' %}--warn-fg{% else %}--ok-fg{% endif %}); display:inline-flex;">
+            {{ status_icon(s.health_status) }}
+          </span>
+        </span>
+        <span class="station-meter">
+          {% if s.health_status == 'WARNING' and s.initial_backlog_pct >= 15 %}
+            <span style="width: {{ [100, s.initial_backlog_pct * 2.5] | min }}%"></span>
+          {% else %}
+            <span style="width: {{ [100, [6, s.failure_rate_pct * 2.5] | max] | min }}%"></span>
+          {% endif %}
+        </span>
+        <span class="station-readout">
+          {% if s.initial_backlog_pct >= 15 and s.failure_rate_pct < 10 %}
+            {{ s.initial_backlog_pct | pct(1) }} init
+          {% else %}
+            {{ s.failure_rate_pct | pct(1) }} fail
+          {% endif %}
+        </span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="kpi-strip" aria-label="Power BI overview measures">
+  <div class="kpi-cell">
+    <span class="kpi-label">Total Jobs</span>
+    <span class="kpi-value">{{ data.kpis.total_jobs | num }}</span>
+    <span class="kpi-note">{{ data.kpis.distinct_dates }} day{{ 's' if data.kpis.distinct_dates != 1 else '' }} · {{ data.kpis.dispatcher_count }} dispatchers</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Completed Jobs</span>
+    <span class="kpi-value">{{ data.kpis.completed_jobs | num }}</span>
+    <span class="kpi-note">{{ data.kpis.completion_rate_pct | pct }} completion share</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Terminal Jobs</span>
+    <span class="kpi-value{% if data.kpis.failure_rate_pct >= 10 %} crit{% elif data.kpis.failure_rate_pct >= 5 %} warn{% endif %}">{{ data.kpis.terminal_jobs | num }}</span>
+    <span class="kpi-note">Failed 3D conversion observations</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Failure Rate %</span>
+    <span class="kpi-value{% if data.kpis.failure_rate_pct >= 10 %} crit{% elif data.kpis.failure_rate_pct >= 5 %} warn{% else %} ok{% endif %}">{{ data.kpis.failure_rate_pct | pct }}</span>
+    <span class="kpi-note">{% if data.kpis.failure_rate_pct >= 10 %}Critical band (≥ 10%){% elif data.kpis.failure_rate_pct >= 5 %}Warning band (≥ 5%){% else %}Healthy band (&lt; 5%){% endif %}</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Throughput / Hour</span>
+    <span class="kpi-value">{{ data.kpis.throughput_per_hour | dec(1) }}</span>
+    <span class="kpi-note">Completed ÷ ({{ data.kpis.distinct_dates }} × 24h)</span>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="panel" aria-labelledby="trend-heading">
+    <div class="panel-head">
+      <h2 id="trend-heading">Total vs. Completed Conversion Trend</h2>
+      <div class="legend" aria-hidden="true">
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-total)"></span>Total jobs</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-completed)"></span>Completed</span>
+      </div>
+    </div>
+    <div id="chart-trend" class="chart-host"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="stacked-heading">
+    <div class="panel-head">
+      <h2 id="stacked-heading">Daily State Composition</h2>
+      <div class="legend" aria-hidden="true">
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-completed)"></span>Completed</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: repeating-linear-gradient(-45deg, var(--series-translating), var(--series-translating) 3px, rgba(255,255,255,.4) 3px, rgba(255,255,255,.4) 5px)"></span>Translating</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-initial)"></span>Initial</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: repeating-linear-gradient(90deg, var(--series-terminal), var(--series-terminal) 2px, rgba(255,255,255,.4) 2px, rgba(255,255,255,.4) 4px)"></span>Terminal</span>
+      </div>
+    </div>
+    <div id="chart-stacked" class="chart-host"></div>
+  </section>
+</div>
+
+<div class="grid-2-even">
+  <section class="panel" aria-labelledby="region-bar-heading">
+    <div class="panel-head">
+      <h2 id="region-bar-heading">Failure Rate by Region vs. Thresholds</h2>
+      <span class="panel-caption">5% warning · 10% critical</span>
+    </div>
+    <div id="chart-region-failure" class="chart-host tall"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="region-backlog-heading">
+    <div class="panel-head">
+      <h2 id="region-backlog-heading">Initial Backlog % by Region vs. Threshold</h2>
+      <span class="panel-caption">15% warning threshold (highlights asia-south)</span>
+    </div>
+    <div id="chart-region-backlog" class="chart-host tall"></div>
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="region-table-heading">
+  <div class="panel-head">
+    <h2 id="region-table-heading">Regional Comparison</h2>
+    <span class="panel-caption">Click any column header to sort. Rates recomputed from summed counts.</span>
+  </div>
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="region-table-heading">
+    <table id="regional-table" class="data-table sortable stack-mobile">
+      <caption class="visually-hidden">Regional conversion totals, failure rates, state proportions, and throughput</caption>
+      <thead>
+        <tr>
+          <th scope="col" data-type="text"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Region {{ sort_chevron() }}</button></th>
+          <th scope="col" data-type="text"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Status {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Total Jobs {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Terminal {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number" aria-sort="descending"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Failure % {{ sort_chevron() }}</button></th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Initial % {{ sort_chevron() }}</button></th>
+          <th scope="col">State Split</th>
+          <th scope="col" class="num" data-type="number"><button type="button" commandfor="regional-table" command="--sort" aria-description="Sortable">Throughput/h {{ sort_chevron() }}</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in data.regional_summary %}
+          <tr>
+            <th scope="row">
+              <a class="row-link" href="{{ url_for('health_page', source=data.active_source, start_date=data.filters.start_date, end_date=data.filters.end_date, region=r.region) }}">{{ r.region }}</a>
+            </th>
+            <td data-label="Status">
+              <span class="badge badge-{{ r.health_status | lower }}">
+                {{ status_icon(r.health_status) }}
+                <span>{{ r.health_status }}</span>
+              </span>
+            </td>
+            <td class="num" data-label="Total Jobs" data-value="{{ r.total_jobs }}">{{ r.total_jobs | num }}</td>
+            <td class="num{% if r.failure_rate_pct >= 10 %} cell-crit{% endif %}" data-label="Terminal" data-value="{{ r.terminal_jobs }}">{{ r.terminal_jobs | num }}</td>
+            <td class="num{% if r.failure_rate_pct >= 10 %} cell-crit{% elif r.failure_rate_pct >= 5 %} cell-warn{% endif %}" data-label="Failure %" data-value="{{ r.failure_rate_pct }}">{{ r.failure_rate_pct | pct }}</td>
+            <td class="num{% if r.initial_backlog_pct >= 15 %} cell-warn{% endif %}" data-label="Initial %" data-value="{{ r.initial_backlog_pct }}">{{ r.initial_backlog_pct | pct }}</td>
+            <td data-label="State Split">
+              <div class="micro-bar" title="Completed {{ r.completed_pct }}%, Translating {{ r.translating_pct }}%, Initial {{ r.initial_backlog_pct }}%, Terminal {{ r.failure_rate_pct }}%">
+                <span class="seg-completed" style="width: {{ r.completed_pct }}%"></span>
+                <span class="seg-translating" style="width: {{ r.translating_pct }}%"></span>
+                <span class="seg-initial" style="width: {{ r.initial_backlog_pct }}%"></span>
+                <span class="seg-terminal" style="width: {{ r.failure_rate_pct }}%"></span>
+              </div>
+            </td>
+            <td class="num" data-label="Throughput/h" data-value="{{ r.throughput_per_hour }}">{{ r.throughput_per_hour | dec(2) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer class="reconcile-bar">
+  <div class="reconcile-items">
+    <span><strong>Completed:</strong> {{ data.kpis.completed_jobs | num }}</span>
+    <span><strong>Translating:</strong> {{ data.kpis.translating_jobs | num }}</span>
+    <span><strong>Initial:</strong> {{ data.kpis.initial_jobs | num }}</span>
+    <span><strong>Terminal:</strong> {{ data.kpis.terminal_jobs | num }}</span>
+    <span><strong>State Sum Diff:</strong> {{ data.kpis.reconciliation_diff }}</span>
+  </div>
+  <span>Parity with <code class="mono">powerbi/measures.dax</code> · Synthetic data</span>
+</footer>
+{% endblock %}

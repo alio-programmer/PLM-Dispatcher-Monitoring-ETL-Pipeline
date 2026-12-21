@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Pipeline Data Quality{% endblock %}
+
+{% block content %}
+<header class="page-header">
+  <div class="page-title-block">
+    <h1 id="page-title" tabindex="-1">Pipeline Data Quality</h1>
+    <p class="page-subtitle">
+      Daily ingestion vs. quarantine trends, validation rejection reasons, and raw JSON lineage inspection for rejected rows.
+    </p>
+  </div>
+
+  <div class="toolbar-controls">
+    <form class="slicer-form" method="get" action="{{ url_for('quality_page') }}">
+      <input type="hidden" name="source" value="{{ data.active_source }}">
+      <div class="field">
+        <label for="dq-start">From date</label>
+        <input id="dq-start" class="control" type="date" name="start_date" value="{{ data.filters.start_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <div class="field">
+        <label for="dq-end">To date</label>
+        <input id="dq-end" class="control" type="date" name="end_date" value="{{ data.filters.end_date }}" min="{{ data.meta.min_date }}" max="{{ data.meta.max_date }}">
+      </div>
+      <button type="submit" class="btn btn-primary">Apply</button>
+    </form>
+
+    <a class="btn" href="{{ url_for('export_csv', page='quality', source=data.active_source, start_date=data.filters.start_date, end_date=data.filters.end_date, q=data.filters.query) }}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      <span>CSV</span>
+    </a>
+
+    <span class="stamp{% if data.kpis.rejected_records > 0 %} warn{% endif %}">
+      {% if data.kpis.rejected_records > 0 %}
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><polygon points="6,1 11.2,10.5 0.8,10.5" fill="currentColor"/></svg>
+        <span>{{ data.kpis.rejected_records }} Quarantined</span>
+      {% else %}
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+        <span>Clean Ingestion</span>
+      {% endif %}
+    </span>
+  </div>
+</header>
+
+<section class="kpi-strip cols-4" aria-label="Pipeline data quality measures">
+  <div class="kpi-cell">
+    <span class="kpi-label">Records Read</span>
+    <span class="kpi-value">{{ data.kpis.records_read | num }}</span>
+    <span class="kpi-note">{{ data.meta.files_count }} source export file{{ 's' if data.meta.files_count != 1 else '' }}</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Valid Records</span>
+    <span class="kpi-value ok">{{ data.kpis.valid_records | num }}</span>
+    <span class="kpi-note">Loaded events: {{ data.kpis.loaded_job_events | num }}</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Rejected Records</span>
+    <span class="kpi-value{% if data.kpis.rejected_records > 0 %} warn{% else %} ok{% endif %}">{{ data.kpis.rejected_records | num }}</span>
+    <span class="kpi-note">Isolated from conversion-job totals</span>
+  </div>
+  <div class="kpi-cell">
+    <span class="kpi-label">Data Rejection Rate %</span>
+    <span class="kpi-value{% if data.kpis.rejection_rate_pct >= 1 %} crit{% elif data.kpis.rejection_rate_pct > 0 %} warn{% else %} ok{% endif %}">{{ data.kpis.rejection_rate_pct | pct }}</span>
+    <span class="kpi-note">{% if data.kpis.rejected_excluded_ok %}Excluded check: PASS{% else %}Check run counts{% endif %}</span>
+  </div>
+</section>
+
+<div class="grid-asymmetric">
+  <section class="panel" aria-labelledby="dq-chart-heading">
+    <div class="panel-head">
+      <h2 id="dq-chart-heading">Daily Valid vs. Rejected Records</h2>
+      <div class="legend" aria-hidden="true">
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-completed)"></span>Valid loaded</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--series-terminal)"></span>Rejected &amp; rate %</span>
+      </div>
+    </div>
+    <div id="chart-quality" class="chart-host"></div>
+  </section>
+
+  <section class="panel" aria-labelledby="reason-heading">
+    <div class="panel-head">
+      <h2 id="reason-heading">Top Validation Errors</h2>
+      <span class="panel-caption">From <code class="mono">src/etl/extract.py</code></span>
+    </div>
+    {% if data.top_reasons %}
+      {% set max_cnt = data.top_reasons[0].count %}
+      <ul class="reason-list">
+        {% for item in data.top_reasons %}
+          <li class="reason-item">
+            <div class="reason-meta">
+              <span>{{ item.reason }}</span>
+              <strong>{{ item.count }}</strong>
+            </div>
+            <div class="reason-track">
+              <span style="width: {{ (item.count / max_cnt * 100) | round(1) }}%"></span>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="chart-empty">
+        Zero rejected rows in <strong>{{ data.meta.dataset_label }}</strong>.
+        Switch to <strong>Demo (7-day rich)</strong> to inspect quarantined malformed JSON, chronology, and duplicate samples.
+      </div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="quarantine-heading">
+  <div class="panel-head">
+    <h2 id="quarantine-heading">Quarantined Records (<code class="mono">rejected_records</code>)</h2>
+    <form class="search-row" method="get" action="{{ url_for('quality_page') }}">
+      <input type="hidden" name="source" value="{{ data.active_source }}">
+      <input type="hidden" name="start_date" value="{{ data.filters.start_date }}">
+      <input type="hidden" name="end_date" value="{{ data.filters.end_date }}">
+      <label for="rej-search" class="visually-hidden">Filter rejected records</label>
+      <input id="rej-search" class="control" type="search" name="q" value="{{ data.filters.query }}" placeholder="Filter by file, error message, or job ID">
+      <button type="submit" class="btn">Filter</button>
+    </form>
+  </div>
+
+  {% if data.rejected_records %}
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="quarantine-heading">
+      <table id="rejected-table" class="data-table sortable stack-mobile">
+        <caption class="visually-hidden">Quarantined source records with physical line numbers and validation reasons</caption>
+        <thead>
+          <tr>
+            <th scope="col" data-type="text"><button type="button" commandfor="rejected-table" command="--sort" aria-description="Sortable">Source File {{ sort_chevron() }}</button></th>
+            <th scope="col" class="num" data-type="number"><button type="button" commandfor="rejected-table" command="--sort" aria-description="Sortable">Line {{ sort_chevron() }}</button></th>
+            <th scope="col" data-type="text"><button type="button" commandfor="rejected-table" command="--sort" aria-description="Sortable">Validation Error(s) {{ sort_chevron() }}</button></th>
+            <th scope="col">Raw Payload</th>
+            <th scope="col">Inspect</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rej in data.rejected_records %}
+            <tr>
+              <th scope="row" class="mono">{{ rej.source_file }}</th>
+              <td class="num mono" data-label="Line" data-value="{{ rej.source_row }}">{{ rej.source_row }}</td>
+              <td data-label="Validation Error(s)">{{ rej.error_messages }}</td>
+              <td class="mono cell-trunc cell-muted" data-label="Raw Payload">{{ rej.raw_record }}</td>
+              <td data-label="Inspect">
+                <button
+                  type="button"
+                  class="btn inspect-json-btn"
+                  data-file="{{ rej.source_file }}"
+                  data-row="{{ rej.source_row }}"
+                  data-run="{{ rej.ingestion_run_id }}"
+                  data-errors="{{ rej.error_messages }}"
+                  data-raw="{{ rej.raw_record }}"
+                >
+                  View JSON
+                </button>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="chart-empty">
+      No quarantined records match this dataset or search filter.
+    </div>
+  {% endif %}
+</section>
+
+<footer class="reconcile-bar">
+  <div class="reconcile-items">
+    <span><strong>Loaded Run:</strong> <code class="mono">{{ data.meta.run_id }}</code></span>
+    <span><strong>State Sum Diff:</strong> {{ data.kpis.reconciliation_diff }}</span>
+    <span><strong>Quarantine Isolation:</strong> {% if data.kpis.rejected_excluded_ok %}VERIFIED{% else %}CHECK{% endif %}</span>
+  </div>
+  <span>Matches <code class="mono">daily_data_quality</code> &amp; <code class="mono">rejected_records</code></span>
+</footer>
+
+<dialog id="json-inspector" class="json-dialog" aria-labelledby="dlg-title">
+  <div class="dialog-head">
+    <h2 id="dlg-title">Quarantined Record Inspector</h2>
+    <button type="button" id="dlg-close" class="btn">Close</button>
+  </div>
+  <div class="dialog-body">
+    <dl class="dialog-meta">
+      <div>
+        <dt>Source File</dt>
+        <dd id="dlg-file" class="mono"></dd>
+      </div>
+      <div>
+        <dt>Physical Line</dt>
+        <dd id="dlg-row" class="mono"></dd>
+      </div>
+      <div>
+        <dt>Ingestion Run ID</dt>
+        <dd id="dlg-run" class="mono"></dd>
+      </div>
+    </dl>
+    <div class="notice-bar" style="margin:0">
+      <span id="dlg-errors"></span>
+    </div>
+    <pre id="dlg-json" class="json-code"></pre>
+  </div>
+</dialog>
+{% endblock %}

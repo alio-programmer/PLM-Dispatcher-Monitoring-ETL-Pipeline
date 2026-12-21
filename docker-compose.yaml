@@ -1,0 +1,114 @@
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &airflow-environment
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_local_password@postgres-airflow:5432/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__PARALLELISM: "8"
+    AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "4"
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-local-demo-secret-change-me}
+    PYTHONPATH: /opt/plm/src
+    PYTHONDONTWRITEBYTECODE: "1"
+    RAW_DATA_DIR: /opt/plm/data/${DATA_SET:-demo}
+    WORK_DATA_DIR: /opt/plm/data/work
+    WAREHOUSE_DATABASE_URL: postgresql://plm:${WAREHOUSE_POSTGRES_PASSWORD:-plm_local_password}@postgres-warehouse:5432/plm_monitoring
+    ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    TZ: UTC
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/logs:/opt/airflow/logs
+    - ./src:/opt/plm/src:ro
+    - ./data:/opt/plm/data
+  working_dir: /opt/plm
+
+services:
+  postgres-airflow:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_local_password
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-metadata-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  postgres-warehouse:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: plm
+      POSTGRES_PASSWORD: ${WAREHOUSE_POSTGRES_PASSWORD:-plm_local_password}
+      POSTGRES_DB: plm_monitoring
+    ports:
+      - "${WAREHOUSE_PORT:-5433}:5432"
+    volumes:
+      - warehouse-db:/var/lib/postgresql/data
+      - ./src/database/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plm -d plm_monitoring"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  airflow-init:
+    <<: *airflow-common
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+      postgres-warehouse:
+        condition: service_healthy
+    command: >-
+      bash -c "airflow db migrate &&
+      (airflow users create --username ${AIRFLOW_ADMIN_USERNAME:-admin}
+      --password ${AIRFLOW_ADMIN_PASSWORD:-admin}
+      --firstname PLM --lastname Admin --role Admin
+      --email admin@example.invalid || airflow users list | grep -q '^${AIRFLOW_ADMIN_USERNAME:-admin}')"
+
+  airflow-webserver:
+    <<: *airflow-common
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    command: webserver
+    ports:
+      - "${AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow-common
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  data-generator:
+    <<: *airflow-common
+    profiles: ["tools"]
+    command: >-
+      python -m simulator.main --output-dir /opt/plm/data/${DATA_SET:-demo}
+      --jobs ${DEMO_JOBS_PER_DISPATCHER:-1000}
+      --date ${DEMO_DATE:-2026-12-22} --seed 42
+    restart: "no"
+
+volumes:
+  airflow-metadata-db:
+  warehouse-db:
